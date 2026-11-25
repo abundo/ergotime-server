@@ -16,6 +16,7 @@ import (
 	"github.com/abundo/ergotime-server/internal/database"
 	"github.com/abundo/ergotime-server/internal/handlers"
 	appmw "github.com/abundo/ergotime-server/internal/middleware"
+	"github.com/abundo/ergotime-server/internal/version"
 	"github.com/abundo/ergotime-server/web"
 	"github.com/alecthomas/kong"
 	"github.com/labstack/echo/v4"
@@ -26,8 +27,9 @@ import (
 // Config search order matches internal/config.Load: this flag, then
 // ERGOTIME_CONFIG, then the default paths.
 type CLI struct {
-	Config string   `short:"c" type:"path" placeholder:"FILE" env:"ERGOTIME_CONFIG" help:"Path to config.yaml. Overrides ERGOTIME_CONFIG."`
-	Start  StartCmd `cmd:"" help:"Start the API and web GUI."`
+	Config  string           `short:"c" type:"path" placeholder:"FILE" env:"ERGOTIME_CONFIG" help:"Path to config.yaml. Overrides ERGOTIME_CONFIG."`
+	Version kong.VersionFlag `help:"Print the server version and exit."`
+	Start   StartCmd         `cmd:"" help:"Start the API and web GUI."`
 }
 
 // StartCmd runs the HTTP server.
@@ -43,6 +45,7 @@ func main() {
 		kong.Name("ergotime-server"),
 		kong.Description("Ergotime API and web GUI."),
 		kong.UsageOnError(),
+		kong.Vars{"version": version.String()},
 	)
 	ctx.FatalIfErrorf(ctx.Run())
 }
@@ -98,7 +101,7 @@ func (c *StartCmd) Run(cli *CLI) error {
 	customersH := &handlers.CustomersHandler{DB: db}
 	reportsH := &handlers.ReportsHandler{DB: db}
 	timesheetsH := &handlers.TimesheetsHandler{DB: db}
-	healthH := &handlers.HealthHandler{DB: db}
+	healthH := &handlers.HealthHandler{DB: db, Version: version.String()}
 
 	loginLimiter := appmw.NewRateLimiter(cfg.Security.LoginRateLimit, time.Minute)
 
@@ -171,7 +174,7 @@ func (c *StartCmd) Run(cli *CLI) error {
 	}
 
 	addr := cfg.Addr()
-	log.Printf("ergotime-server listening on %s (mode=%s)", addr, cfg.Server.Mode)
+	log.Printf("ergotime-server %s listening on %s (mode=%s)", version.String(), addr, cfg.Server.Mode)
 	if err := e.Start(addr); err != nil && err != http.ErrServerClosed {
 		return fmt.Errorf("server: %w", err)
 	}

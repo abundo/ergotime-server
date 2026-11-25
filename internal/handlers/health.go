@@ -22,13 +22,15 @@ const SyncProtocol = 3
 
 // HealthHandler provides liveness/readiness probes.
 type HealthHandler struct {
-	DB *gorm.DB
+	DB      *gorm.DB
+	Version string
 }
 
 func (h *HealthHandler) Live(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{
 		"status":   "ok",
 		"protocol": SyncProtocol,
+		"version":  h.Version,
 	})
 }
 

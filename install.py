@@ -89,8 +89,16 @@ def build() -> None:
     env["GOARCH"] = "amd64"
     env["CGO_ENABLED"] = "0"
     BINARY.parent.mkdir(parents=True, exist_ok=True)
+    version = subprocess.check_output(
+        ["sh", str(ROOT / "scripts" / "version.sh")], cwd=ROOT, text=True
+    ).strip()
+    if not version or any(ch.isspace() for ch in version):
+        die(f"version script returned {version!r}")
+    ldflags = (
+        "-s -w -X github.com/abundo/ergotime-server/internal/version.Version=" + version
+    )
     run(
-        ["go", "build", "-ldflags=-s -w", "-o", str(BINARY), "./cmd/server"],
+        ["go", "build", "-ldflags=" + ldflags, "-o", str(BINARY), "./cmd/server"],
         cwd=ROOT,
         env=env,
     )

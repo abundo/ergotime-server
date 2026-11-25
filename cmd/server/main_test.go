@@ -2,7 +2,10 @@ package main
 
 import (
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/alecthomas/kong"
 )
 
 func TestAcceptSingleDashConfig(t *testing.T) {
@@ -45,5 +48,23 @@ func TestAcceptSingleDashConfig(t *testing.T) {
 				t.Fatalf("got %#v, want %#v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestVersionFlagPrintsVersion(t *testing.T) {
+	var cli CLI
+	var stdout strings.Builder
+	parser, err := kong.New(&cli,
+		kong.Name("ergotime-server"),
+		kong.Writers(&stdout, &stdout),
+		kong.Vars{"version": "1.2.3+test"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parser.Exit = func(int) {}
+	_, err = parser.Parse([]string{"--version"})
+	if !strings.Contains(stdout.String(), "1.2.3+test\n") {
+		t.Fatalf("stdout %q, parse err %v", stdout.String(), err)
 	}
 }

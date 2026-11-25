@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Added
+
+- `ergotime-server --version` prints the server version. The same string is on the sign-in page, beside the name in the header, and in the `version` field of `GET /healthz`. A clean checkout of the tag `vX.Y.Z` prints `X.Y.Z`. Any other build appends `+` and the git SHA-1, and `.dirty` when the worktree has changes.
+
 ### Changed
 
 - The monthly report opens with a short table of customers. Each name jumps to that customer's section. Customer sections use a colored heading so neighboring customers are easier to tell apart.

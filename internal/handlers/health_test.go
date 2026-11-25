@@ -15,7 +15,7 @@ func TestLiveAdvertisesSyncProtocol(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 
-	if err := (&HealthHandler{}).Live(c); err != nil {
+	if err := (&HealthHandler{Version: "1.1.0+abc"}).Live(c); err != nil {
 		t.Fatal(err)
 	}
 	if rec.Code != http.StatusOK {
@@ -25,6 +25,7 @@ func TestLiveAdvertisesSyncProtocol(t *testing.T) {
 	var body struct {
 		Status   string `json:"status"`
 		Protocol int    `json:"protocol"`
+		Version  string `json:"version"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
@@ -32,7 +33,7 @@ func TestLiveAdvertisesSyncProtocol(t *testing.T) {
 	if SyncProtocol != 3 {
 		t.Fatalf("SyncProtocol = %d, want 3", SyncProtocol)
 	}
-	if body.Status != "ok" || body.Protocol != SyncProtocol {
+	if body.Status != "ok" || body.Protocol != SyncProtocol || body.Version != "1.1.0+abc" {
 		t.Fatalf("body %+v", body)
 	}
 }

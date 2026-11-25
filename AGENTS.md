@@ -43,3 +43,8 @@ that fits cleanly now. Go on only once they've chosen.
 - Legacy `/api/report` and `/api/activity` stay beside `/api/reports`. Do not
   drop them while a desktop client still calls them.
 - The tree stays GPLv3.
+- The server version has one string. `scripts/version.sh` reads `const Base`
+  in `internal/version`. `--version`, the listen log, `GET /healthz`
+  (`version`), the sign-in page, and the header all show that string. A
+  clean checkout of tag `vX.Y.Z` is `X.Y.Z`. Any other build appends `+`
+  and the git SHA-1, and `.dirty` when the worktree has changes.

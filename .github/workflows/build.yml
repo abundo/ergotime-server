@@ -43,7 +43,8 @@ jobs:
         run: |
           make frontend
           go test ./...
-          go build -ldflags="-s -w" -o bin/ergotime-server ./cmd/server
+          version=$(./scripts/version.sh)
+          go build -ldflags="-s -w -X github.com/abundo/ergotime-server/internal/version.Version=${version}" -o bin/ergotime-server ./cmd/server
 
       - uses: actions/upload-artifact@v4
         with:

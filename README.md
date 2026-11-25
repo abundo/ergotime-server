@@ -69,8 +69,11 @@ cp config/config.debug.yaml config/config.yaml
 
 ```bash
 go build -o bin/ergotime-server ./cmd/server
+./bin/ergotime-server --version
 ./bin/ergotime-server --config config/config.debug.yaml start
 ```
+
+`--version` prints the server version. The sign-in page and the header show that same string. `make`, `install.py`, and CI stamp it from `scripts/version.sh`: a clean checkout of tag `vX.Y.Z` is `X.Y.Z`, and any other build appends `+` and the git SHA-1 (`.dirty` when the worktree has changes). A plain `go build` uses the SHA-1 the Go tool recorded instead.
 
 Default bootstrap user (only if the `users` table is empty):
 
@@ -97,7 +100,7 @@ on disk is required at runtime.
 
 ```bash
 make release
-# equivalent: make frontend && go build -ldflags="-s -w" -o bin/ergotime-server ./cmd/server
+# equivalent: make frontend && go build -ldflags="-s -w -X github.com/abundo/ergotime-server/internal/version.Version=$(./scripts/version.sh)" -o bin/ergotime-server ./cmd/server
 ./bin/ergotime-server --config config/config.yaml start
 ```
 
@@ -138,12 +141,12 @@ Example proxy configs: [deploy/nginx-ergotime.conf](deploy/nginx-ergotime.conf),
 
 All JSON endpoints under `/api` require authentication except:
 
-| Method | Path               | Description                                                     |
-| ------ | ------------------ | --------------------------------------------------------------- |
-| POST   | `/api/auth/login`  | JSON `{username,password}` → sets session cookie                |
-| POST   | `/api/auth/logout` | Clears session cookie                                           |
-| GET    | `/healthz`         | Liveness. `protocol` is the desktop sync contract (currently 3) |
-| GET    | `/readyz`          | DB readiness                                                    |
+| Method | Path               | Description                                                                               |
+| ------ | ------------------ | ----------------------------------------------------------------------------------------- |
+| POST   | `/api/auth/login`  | JSON `{username,password}` → sets session cookie                                          |
+| POST   | `/api/auth/logout` | Clears session cookie                                                                     |
+| GET    | `/healthz`         | Liveness. `protocol` is the desktop sync contract (currently 3). `version` is this build. |
+| GET    | `/readyz`          | DB readiness                                                                              |
 
 Authenticated (cookie JWT, `Authorization: Bearer <jwt>`, or HTTP Basic):
 
