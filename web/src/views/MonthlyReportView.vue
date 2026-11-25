@@ -53,18 +53,45 @@
             No time reported for this period.
         </div>
 
-        <div v-for="cust in report?.customers || []" :key="cust.customer_id" class="card-panel mb-3">
-            <div class="flex justify-content-between align-items-center mb-3 gap-2 flex-wrap">
+        <div v-if="report?.customers?.length" class="card-panel mb-3">
+            <h2 class="index-title">Customers</h2>
+            <table class="sheet index">
+                <thead>
+                    <tr>
+                        <th>Customer</th>
+                        <th class="col-amount">Time</th>
+                        <th>Invoice</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-for="cust in report.customers" :key="'idx-' + cust.customer_id">
+                        <td>
+                            <a class="cust-link" :href="'#customer-' + cust.customer_id">{{ cust.name }}</a>
+                        </td>
+                        <td class="num">{{ cust.total_hm }}</td>
+                        <td>{{ cust.invoiced ? "Invoiced" : "Open" }}</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div
+            v-for="(cust, ci) in report?.customers || []"
+            :id="'customer-' + cust.customer_id"
+            :key="cust.customer_id"
+            class="card-panel customer-card mb-4"
+            :class="'accent-' + (ci % 6)"
+        >
+            <div class="customer-head">
                 <div>
-                    <strong>{{ cust.name }}</strong>
-                    <span v-if="cust.description" class="muted"> — {{ cust.description }}</span>
+                    <h2 class="customer-name">{{ cust.name }}</h2>
+                    <div v-if="cust.description" class="muted customer-desc">{{ cust.description }}</div>
+                </div>
+                <div class="flex flex-wrap gap-2 align-items-center">
                     <Tag
-                        class="ml-2"
                         :severity="cust.invoiced ? 'success' : 'secondary'"
                         :value="cust.invoiced ? 'Invoiced' : 'Not invoiced'"
                     />
-                </div>
-                <div class="flex flex-wrap gap-2 align-items-center">
                     <Tag :value="cust.total_hm" severity="info" />
                     <Button
                         label="Generate PDF"
@@ -482,6 +509,65 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.index-title {
+    margin: 0 0 0.5rem;
+    font-size: 1.05rem;
+}
+.sheet.index {
+    width: auto;
+    min-width: 22rem;
+    max-width: 36rem;
+}
+.cust-link {
+    color: #1d4ed8;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+.customer-card {
+    --cust-accent: #0f766e;
+    border-left: 6px solid var(--cust-accent);
+    scroll-margin-top: 0.75rem;
+}
+.customer-card.accent-0 {
+    --cust-accent: #0f766e;
+}
+.customer-card.accent-1 {
+    --cust-accent: #1d4ed8;
+}
+.customer-card.accent-2 {
+    --cust-accent: #b45309;
+}
+.customer-card.accent-3 {
+    --cust-accent: #7c3aed;
+}
+.customer-card.accent-4 {
+    --cust-accent: #be123c;
+}
+.customer-card.accent-5 {
+    --cust-accent: #0369a1;
+}
+.customer-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin: -1.25rem -1.25rem 1rem;
+    padding: 0.85rem 1.25rem;
+    background: color-mix(in srgb, var(--cust-accent) 14%, #fff);
+    border-bottom: 3px solid var(--cust-accent);
+    border-radius: 8px 8px 0 0;
+}
+.customer-name {
+    margin: 0;
+    font-size: 1.35rem;
+    line-height: 1.2;
+}
+.customer-desc {
+    margin-top: 0.15rem;
+    font-size: 0.9rem;
+}
 .day-block {
     margin-bottom: 1.25rem;
 }

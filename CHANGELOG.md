@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Changed
+
+- The monthly report opens with a short table of customers. Each name jumps to that customer's section. Customer sections use a colored heading so neighboring customers are easier to tell apart.
+
 ## [1.1.0] - 2026-11-25
 
 ### Changed
