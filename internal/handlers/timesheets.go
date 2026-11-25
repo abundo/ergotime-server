@@ -513,7 +513,7 @@ func (h *TimesheetsHandler) PDF(c echo.Context) error {
 	}
 	days = daysWithSharedProjects(days, reports, projectsByID, customerID, loc, shares)
 	projectSummaries := projectSummariesForCustomer(reports, projectsByID, catalog, loc, shares)
-	periodLabel := start.Format("January 2006")
+	periodLabel := monthStr
 	customerLabel := strings.TrimSpace(cust.Description)
 	if customerLabel == "" {
 		customerLabel = cust.Name
@@ -810,9 +810,8 @@ func generateTimesheetPDF(
 		}
 		notes = make([]laidNote, len(src))
 		for i, n := range src {
-			pdf.SetFont("Arial", "B", 9)
-			pLines, pH := wrapPlain(tr(strings.TrimSpace(n.Project)), projectWidth)
 			pdf.SetFont("Arial", "", 9)
+			pLines, pH := wrapPlain(tr(strings.TrimSpace(n.Project)), projectWidth)
 			paras, cH := layoutComment(tr(strings.TrimSpace(n.Comment)))
 			h := pH
 			if cH > h {
@@ -913,7 +912,7 @@ func generateTimesheetPDF(
 				pdf.SetDrawColor(0, 0, 0)
 				y += noteSep
 			}
-			pdf.SetFont("Arial", "B", 9)
+			pdf.SetFont("Arial", "", 9)
 			py := y
 			for _, line := range n.projectLines {
 				pdf.SetXY(xProject+1, py)
@@ -991,7 +990,7 @@ func generateTimesheetPDF(
 	pdf.CellFormat(labelSpan, 9, "Total", "1", 0, "R", true, 0, "")
 	pdf.CellFormat(colLength, 9, formatHM(grandTotal), "1", 1, "C", true, 0, "")
 
-	writeProjectSummaryTable(pdf, tr, projectSummaries, grandTotal, tableWidth)
+	writeProjectSummaryTable(pdf, tr, pdfProjectSummaries(projectSummaries), grandTotal, tableWidth)
 
 	var buf bytes.Buffer
 	if err := pdf.Output(&buf); err != nil {
@@ -1000,8 +999,22 @@ func generateTimesheetPDF(
 	return buf.Bytes(), nil
 }
 
+// pdfProjectSummaries drops projects with no reported time. The monthly report
+// still lists those rows so time can be moved onto them; the invoice PDF does not.
+func pdfProjectSummaries(summaries []timesheetProjectSummary) []timesheetProjectSummary {
+	out := make([]timesheetProjectSummary, 0, len(summaries))
+	for _, s := range summaries {
+		if s.Duration <= 0 {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
 // writeProjectSummaryTable renders the invoice-oriented breakdown at the end of the PDF:
-// Project | Amount | Unit (unit is a free-text label; amount is reported duration).
+// Project | Amount (HH:MM) | Hours (decimal) | Unit.
+// Decimal hours are the quantity multiplied by the hourly cost.
 func writeProjectSummaryTable(
 	pdf *fpdf.Fpdf,
 	tr func(string) string,
@@ -1014,12 +1027,16 @@ func writeProjectSummaryTable(
 	}
 
 	const (
-		colProject = 100.0
-		colAmount  = 40.0
-		colUnit    = 40.0
-		rowH       = 7.0
-		headerH    = 8.0
+		colAmount = 28.0
+		colHours  = 28.0
+		colUnit   = 32.0
+		rowH      = 7.0
+		headerH   = 8.0
 	)
+	colProject := tableWidth - colAmount - colHours - colUnit
+	if colProject < 40 {
+		colProject = 40
+	}
 
 	needH := 8.0 + headerH + float64(len(summaries)+1)*rowH + 10.0
 	_, pageH := pdf.GetPageSize()
@@ -1037,20 +1054,20 @@ func writeProjectSummaryTable(
 	pdf.SetTextColor(0, 0, 0)
 	pdf.Ln(2)
 
-	pdf.SetFont("Arial", "B", 9)
-	pdf.SetFillColor(230, 230, 230)
-	pdf.CellFormat(colProject, headerH, "Project", "1", 0, "L", true, 0, "")
-	pdf.CellFormat(colAmount, headerH, "Amount", "1", 0, "C", true, 0, "")
-	pdf.CellFormat(colUnit, headerH, "Unit", "1", 1, "C", true, 0, "")
+	writeSummaryHeader := func() {
+		pdf.SetFont("Arial", "B", 9)
+		pdf.SetFillColor(230, 230, 230)
+		pdf.CellFormat(colProject, headerH, "Project", "1", 0, "L", true, 0, "")
+		pdf.CellFormat(colAmount, headerH, "Amount", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(colHours, headerH, "Hours", "1", 0, "C", true, 0, "")
+		pdf.CellFormat(colUnit, headerH, "Unit", "1", 1, "C", true, 0, "")
+	}
+	writeSummaryHeader()
 
 	for i, s := range summaries {
 		if pdf.GetY()+rowH > pageH-bottom {
 			pdf.AddPage()
-			pdf.SetFont("Arial", "B", 9)
-			pdf.SetFillColor(230, 230, 230)
-			pdf.CellFormat(colProject, headerH, "Project", "1", 0, "L", true, 0, "")
-			pdf.CellFormat(colAmount, headerH, "Amount", "1", 0, "C", true, 0, "")
-			pdf.CellFormat(colUnit, headerH, "Unit", "1", 1, "C", true, 0, "")
+			writeSummaryHeader()
 		}
 
 		if i%2 == 1 {
@@ -1061,6 +1078,7 @@ func writeProjectSummaryTable(
 		pdf.SetFont("Arial", "", 9)
 		pdf.CellFormat(colProject, rowH, tr(s.Name), "1", 0, "L", true, 0, "")
 		pdf.CellFormat(colAmount, rowH, formatHM(s.Duration), "1", 0, "C", true, 0, "")
+		pdf.CellFormat(colHours, rowH, formatDecimalHours(s.Duration), "1", 0, "C", true, 0, "")
 		pdf.CellFormat(colUnit, rowH, tr(s.Unit), "1", 1, "C", true, 0, "")
 	}
 
@@ -1068,8 +1086,8 @@ func writeProjectSummaryTable(
 	pdf.SetFillColor(220, 235, 250)
 	pdf.CellFormat(colProject, rowH, "Total (reported time)", "1", 0, "R", true, 0, "")
 	pdf.CellFormat(colAmount, rowH, formatHM(grandTotal), "1", 0, "C", true, 0, "")
+	pdf.CellFormat(colHours, rowH, formatDecimalHours(grandTotal), "1", 0, "C", true, 0, "")
 	pdf.CellFormat(colUnit, rowH, "", "1", 1, "C", true, 0, "")
-	_ = tableWidth
 }
 
 // parseHMDuration parses "H:MM", "HH:MM", or "H:MM:SS" into a duration.

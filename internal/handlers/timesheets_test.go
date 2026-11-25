@@ -266,7 +266,7 @@ func TestGenerateTimesheetPDF_ProjectColumn(t *testing.T) {
 		}},
 		Total: 90 * time.Minute,
 	}}
-	pdfBytes, err := generateTimesheetPDF("Acme", "August 2026", days, 90*time.Minute, []timesheetProjectSummary{
+	pdfBytes, err := generateTimesheetPDF("Acme", "2026-08", days, 90*time.Minute, []timesheetProjectSummary{
 		{Name: "Alpha", Unit: "hours", Duration: time.Hour},
 		{Name: "Gamma", Unit: "hours", Duration: 0},
 	})
@@ -274,10 +274,13 @@ func TestGenerateTimesheetPDF_ProjectColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 	plain := pdfStreams(t, pdfBytes)
-	for _, s := range []string{"Start", "Stop", "Project", "Comment", "Length", "Alpha", "fixed the valve", "Beta", "called the site", "09:15", "10:45", "01:30", "00:00", "Gamma"} {
+	for _, s := range []string{"2026-08", "Start", "Stop", "Project", "Comment", "Length", "Hours", "Alpha", "fixed the valve", "Beta", "called the site", "09:15", "10:45", "01:30", "00:00", "01:00", "1.00", "1.50"} {
 		if !bytes.Contains(plain, []byte(s)) {
 			t.Errorf("pdf missing %q", s)
 		}
+	}
+	if bytes.Contains(plain, []byte("Gamma")) {
+		t.Fatal("pdf lists a project with no reported time")
 	}
 	start := bytes.Index(plain, []byte("(Start)"))
 	stop := bytes.Index(plain, []byte("(Stop)"))
@@ -319,7 +322,7 @@ func TestGenerateTimesheetPDF_ListsEachDaysProjects(t *testing.T) {
 	if len(days) != 1 || len(days[0].Entries) != 2 || len(days[0].Entries[0].Notes) != 2 || len(days[0].Entries[1].Notes) != 2 {
 		t.Fatalf("days: %+v", days)
 	}
-	pdfBytes, err := generateTimesheetPDF("IT Norrbotten", "October 2026", days, total, nil)
+	pdfBytes, err := generateTimesheetPDF("IT Norrbotten", "2026-10", days, total, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +351,7 @@ func TestGenerateTimesheetPDF_TopAlignsClocks(t *testing.T) {
 		}},
 		Total: 2*time.Hour + 35*time.Minute,
 	}}
-	pdfBytes, err := generateTimesheetPDF("IT Norrbotten", "November 2026", days, days[0].Total, nil)
+	pdfBytes, err := generateTimesheetPDF("IT Norrbotten", "2026-11", days, days[0].Total, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

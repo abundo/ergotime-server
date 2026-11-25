@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 ### Changed
 
 - The monthly report opens with a short table of customers. Each name jumps to that customer's section. Customer sections use a colored heading so neighboring customers are easier to tell apart.
+- The timesheet PDF writes the period as year-month, such as 2026-10. Its project summary shows each amount as hours and minutes and as decimal hours, and leaves out projects with no time in the month. Project names in the day table use the regular font.
 
 ## [1.1.0] - 2026-11-25
 

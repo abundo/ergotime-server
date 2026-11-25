@@ -1108,6 +1108,15 @@ func formatHM(d time.Duration) string {
 	return fmt.Sprintf("%02d:%02d", h, m)
 }
 
+// formatDecimalHours is reported time in hours with two decimals, the quantity
+// an invoice multiplies by the hourly cost. 90 minutes is 1.50.
+func formatDecimalHours(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	return fmt.Sprintf("%.2f", d.Hours())
+}
+
 func canAccessReport(c echo.Context, r *models.Report) bool {
 	if middleware.IsAdminFromContext(c) {
 		return true
