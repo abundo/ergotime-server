@@ -14,7 +14,7 @@ import (
 )
 
 // Base is the release number. scripts/version.sh reads this line.
-const Base = "1.1.0"
+const Base = "1.2.0"
 
 // Version is set with -X at build time. Empty means derive it.
 var Version string

@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-06
+
 ### Fixed
 
 - The timesheet list, the PDF, the project totals, and marking a month invoiced all follow the signed-in user. An admin may pass `user_id`, the same way the monthly report does. A PDF no longer includes another user's hours, and marking invoiced no longer flags every user.
