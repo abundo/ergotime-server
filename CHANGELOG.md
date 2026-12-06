@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Fixed
+
+- A report pushed by the desktop client is stored for the signed-in user. An admin account no longer keeps a client-supplied user id, which left the report off that user's monthly report.
+
 ### Added
 
 - `ergotime-server --version` prints the server version. The same string is on the sign-in page, beside the name in the header, and in the `version` field of `GET /healthz`. A clean checkout of the tag `vX.Y.Z` prints `X.Y.Z`. Any other build appends `+` and the git SHA-1, and `.dirty` when the worktree has changes.

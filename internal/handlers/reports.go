@@ -399,7 +399,6 @@ func (h *ReportsHandler) Batch(c echo.Context) error {
 	}
 
 	selfID := middleware.UserIDFromContext(c)
-	isAdmin := middleware.IsAdminFromContext(c)
 	out := BatchPushResponse{
 		Deleted: make([]BatchDeletedItem, 0, len(req.Deletes)),
 		Created: make([]models.Report, 0, len(req.Creates)),
@@ -443,12 +442,12 @@ func (h *ReportsHandler) Batch(c echo.Context) error {
 		item := &models.Report{
 			ProjectID: in.ProjectID,
 			Comment:   in.Comment,
-			UserID:    in.UserID,
-			Lines:     in.Lines,
-			LinesSet:  in.Lines != nil,
-		}
-		if item.UserID == 0 || !isAdmin {
-			item.UserID = selfID
+			// Desktop sync files time for the signed-in user. An admin
+			// client used to send user_id 1, and the server kept it, so
+			// the row never appeared on that person's monthly report.
+			UserID:   selfID,
+			Lines:    in.Lines,
+			LinesSet: in.Lines != nil,
 		}
 		start, err := dto.ParseTime(in.Start)
 		if err != nil || start.IsZero() {
@@ -544,9 +543,6 @@ func (h *ReportsHandler) Batch(c echo.Context) error {
 		existing.Comment = in.Comment
 		if cu := strings.TrimSpace(in.ClientUUID); cu != "" {
 			existing.ClientUUID = &cu
-		}
-		if !isAdmin {
-			// ownership stays
 		}
 		seq, err := database.NextReportSeq(h.DB)
 		if err != nil {
