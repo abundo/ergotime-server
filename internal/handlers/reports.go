@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -159,8 +160,11 @@ func (h *ReportsHandler) Sync(c echo.Context) error {
 		if err != nil || days < 0 {
 			return badRequest(c, "invalid maxage")
 		}
-		cutoff := time.Now().AddDate(0, 0, -days)
-		q = q.Where("modified > ?", cutoff)
+		// The cursor is the sequence number. Filtering on modified as well
+		// skips a row and the client then moves the cursor past it, so a
+		// delete or a correction older than maxage never arrives. A later
+		// edit of the stale local copy can put that report back on the invoice.
+		_ = days
 	}
 	if limit := c.QueryParam("limit"); limit != "" {
 		n, err := strconv.Atoi(limit)
@@ -198,13 +202,11 @@ func (h *ReportsHandler) Create(c echo.Context) error {
 		return err
 	}
 
+	// The row belongs to the signed-in user. A desktop client used to send
+	// user_id 1, and an admin account kept it, so the hours never showed
+	// on that person's monthly report.
 	selfID := middleware.UserIDFromContext(c)
-	isAdmin := middleware.IsAdminFromContext(c)
-
-	// Non-admins always own their reports; admins may set user_id.
-	if item.UserID == 0 || !isAdmin {
-		item.UserID = selfID
-	}
+	item.UserID = selfID
 	if item.Start.IsZero() {
 		return badRequest(c, "start is required")
 	}
@@ -233,7 +235,7 @@ func (h *ReportsHandler) Create(c echo.Context) error {
 	item.Modified = time.Now().UTC()
 
 	err = h.DB.Transaction(func(tx *gorm.DB) error {
-		return writeReport(tx, item, true)
+		return writeReport(tx, nil, item, true)
 	})
 	if err != nil {
 		if msg, ok := lineError(err); ok {
@@ -280,8 +282,14 @@ func (h *ReportsHandler) Update(c echo.Context) error {
 	if !canAccessReport(c, &existing) {
 		return notFound(c, "report not found")
 	}
+	loaded := []models.Report{existing}
+	if err := attachLines(h.DB, loaded); err != nil {
+		return internal(c, "failed to load report lines")
+	}
+	before := loaded[0]
+	before.Lines = append([]models.ReportLine(nil), loaded[0].Lines...)
 
-	updated, err := h.bindReport(c, &existing)
+	updated, err := h.bindReport(c, &before)
 	if err != nil {
 		return err
 	}
@@ -289,6 +297,15 @@ func (h *ReportsHandler) Update(c echo.Context) error {
 	// Non-admins cannot reassign ownership
 	if !middleware.IsAdminFromContext(c) {
 		updated.UserID = existing.UserID
+	}
+	// A desktop retry sends the sequence it stored. The same body is the
+	// lost response, not a second edit. A different body is a conflict:
+	// the server row stays as it is.
+	if updated.SeenSeq > 0 && updated.SeenSeq != before.Seq {
+		if samePushedWork(&before, updated.ProjectID, updated.Start, updated.Stop, updated.Comment, updated.Lines) {
+			return h.respondReport(c, &before, false)
+		}
+		return reportWriteError(c, errSyncConflict, "")
 	}
 	seq, err := database.NextReportSeq(h.DB)
 	if err != nil {
@@ -299,13 +316,10 @@ func (h *ReportsHandler) Update(c echo.Context) error {
 	updated.ID = id
 
 	err = h.DB.Transaction(func(tx *gorm.DB) error {
-		return writeReport(tx, updated, false)
+		return writeReport(tx, &before, updated, false)
 	})
 	if err != nil {
-		if msg, ok := lineError(err); ok {
-			return badRequest(c, msg)
-		}
-		return internal(c, "failed to update report")
+		return reportWriteError(c, err, "")
 	}
 
 	if acceptsLegacy(c) || c.Request().Header.Get("Content-Type") == "application/x-www-form-urlencoded" {
@@ -330,19 +344,39 @@ func (h *ReportsHandler) Delete(c echo.Context) error {
 	if !canAccessReport(c, &item) {
 		return notFound(c, "report not found")
 	}
+	if err := rejectIfInvoiced(h.DB, &item); err != nil {
+		return reportWriteError(c, err, "")
+	}
 
 	seq, err := database.NextReportSeq(h.DB)
 	if err != nil {
 		return internal(c, "failed to allocate seq")
 	}
+	before := item
 	item.Deleted = true
 	item.Seq = seq
 	item.Modified = time.Now().UTC()
 
-	if err := h.DB.Save(&item).Error; err != nil {
-		return internal(c, "failed to delete report")
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&item).Error; err != nil {
+			return err
+		}
+		return rebaseDayShares(tx, &before, nil)
+	}); err != nil {
+		return reportWriteError(c, err, "")
 	}
 	return ok(c, item)
+}
+
+func reportWriteError(c echo.Context, err error, prefix string) error {
+	if msg, ok := lineError(err); ok {
+		status := http.StatusBadRequest
+		if errors.Is(err, errSyncConflict) {
+			status = http.StatusConflict
+		}
+		return fail(c, status, prefix+msg)
+	}
+	return internal(c, "failed to save report")
 }
 
 // BatchPushRequest is the body for POST /api/reports/batch (desktop client).
@@ -373,6 +407,9 @@ type BatchUpdateItem struct {
 	Comment    string              `json:"comment"`
 	Lines      []models.ReportLine `json:"lines"`
 	ClientUUID string              `json:"client_uuid"`
+	// Seq is the server sequence the client last stored. When it does not
+	// match, the server report changed and this update is refused.
+	Seq int64 `json:"seq"`
 }
 
 // BatchPushResponse returns server state after each op.
@@ -388,10 +425,9 @@ type BatchDeletedItem struct {
 	Seq int64 `json:"seq"`
 }
 
-// Batch applies deletes, creates, and updates in one request.
-// Create is idempotent on client_uuid. Failed ops abort the rest of that
-// section and return HTTP 400/500 with a message; successful earlier ops
-// in the same request are kept (client re-runs remaining via dirty flags).
+// Batch applies deletes, creates, and updates in one transaction.
+// Create is idempotent on client_uuid. Any failure rolls the whole request
+// back, so a later invalid report cannot leave an earlier create on the server.
 func (h *ReportsHandler) Batch(c echo.Context) error {
 	var req BatchPushRequest
 	if err := c.Bind(&req); err != nil {
@@ -399,6 +435,30 @@ func (h *ReportsHandler) Batch(c echo.Context) error {
 	}
 
 	selfID := middleware.UserIDFromContext(c)
+	var out BatchPushResponse
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		out, err = applyBatch(c, tx, selfID, req)
+		return err
+	})
+	if err != nil {
+		var he *batchHTTPError
+		if errors.As(err, &he) {
+			return fail(c, he.status, he.msg)
+		}
+		return reportWriteError(c, err, "")
+	}
+	return ok(c, out)
+}
+
+type batchHTTPError struct {
+	status int
+	msg    string
+}
+
+func (e *batchHTTPError) Error() string { return e.msg }
+
+func applyBatch(c echo.Context, tx *gorm.DB, selfID int64, req BatchPushRequest) (BatchPushResponse, error) {
 	out := BatchPushResponse{
 		Deleted: make([]BatchDeletedItem, 0, len(req.Deletes)),
 		Created: make([]models.Report, 0, len(req.Creates)),
@@ -410,30 +470,36 @@ func (h *ReportsHandler) Batch(c echo.Context) error {
 			continue
 		}
 		var item models.Report
-		if err := h.DB.First(&item, id).Error; err != nil {
+		if err := tx.First(&item, id).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				// Already gone — treat as success for idempotency.
 				out.Deleted = append(out.Deleted, BatchDeletedItem{ID: id, Seq: 0})
 				continue
 			}
-			return internal(c, "database error")
+			return out, err
 		}
 		if !canAccessReport(c, &item) {
-			return notFound(c, fmt.Sprintf("report %d not found", id))
+			return out, &batchHTTPError{status: http.StatusNotFound, msg: fmt.Sprintf("report %d not found", id)}
 		}
 		if item.Deleted {
 			out.Deleted = append(out.Deleted, BatchDeletedItem{ID: item.ID, Seq: item.Seq})
 			continue
 		}
-		seq, err := database.NextReportSeq(h.DB)
-		if err != nil {
-			return internal(c, "failed to allocate seq")
+		if err := rejectIfInvoiced(tx, &item); err != nil {
+			return out, err
 		}
+		seq, err := database.NextReportSeq(tx)
+		if err != nil {
+			return out, err
+		}
+		before := item
 		item.Deleted = true
 		item.Seq = seq
 		item.Modified = time.Now().UTC()
-		if err := h.DB.Save(&item).Error; err != nil {
-			return internal(c, "failed to delete report")
+		if err := tx.Save(&item).Error; err != nil {
+			return out, err
+		}
+		if err := rebaseDayShares(tx, &before, nil); err != nil {
+			return out, err
 		}
 		out.Deleted = append(out.Deleted, BatchDeletedItem{ID: item.ID, Seq: item.Seq})
 	}
@@ -451,119 +517,146 @@ func (h *ReportsHandler) Batch(c echo.Context) error {
 		}
 		start, err := dto.ParseTime(in.Start)
 		if err != nil || start.IsZero() {
-			return badRequest(c, "create: invalid start time")
+			return out, &batchHTTPError{status: http.StatusBadRequest, msg: "create: invalid start time"}
 		}
 		item.Start = start
 		if strings.TrimSpace(in.Stop) != "" {
 			stop, err := dto.ParseTime(in.Stop)
 			if err != nil {
-				return badRequest(c, "create: invalid stop time")
+				return out, &batchHTTPError{status: http.StatusBadRequest, msg: "create: invalid stop time"}
 			}
 			item.Stop = &stop
 		}
 		if cu := strings.TrimSpace(in.ClientUUID); cu != "" {
 			item.ClientUUID = &cu
 			var existing models.Report
-			err := h.DB.Where("client_uuid = ? AND user_id = ?", cu, item.UserID).First(&existing).Error
+			err := tx.Where("client_uuid = ? AND user_id = ?", cu, item.UserID).First(&existing).Error
 			if err == nil {
 				loaded := []models.Report{existing}
-				_ = attachLines(h.DB, loaded)
+				_ = attachLines(tx, loaded)
 				out.Created = append(out.Created, loaded[0])
 				continue
 			}
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
-				return internal(c, "database error")
+				return out, err
 			}
 		}
-		seq, err := database.NextReportSeq(h.DB)
+		seq, err := database.NextReportSeq(tx)
 		if err != nil {
-			return internal(c, "failed to allocate seq")
+			return out, err
 		}
 		item.Seq = seq
 		item.Modified = time.Now().UTC()
-		err = h.DB.Transaction(func(tx *gorm.DB) error {
-			return writeReport(tx, item, true)
-		})
-		if err != nil {
-			if msg, ok := lineError(err); ok {
-				return badRequest(c, "create: "+msg)
-			}
+		if err := writeReport(tx, nil, item, true); err != nil {
 			if item.ClientUUID != nil {
 				var existing models.Report
-				if err2 := h.DB.Where("client_uuid = ? AND user_id = ?", *item.ClientUUID, item.UserID).
+				if err2 := tx.Where("client_uuid = ? AND user_id = ?", *item.ClientUUID, item.UserID).
 					First(&existing).Error; err2 == nil {
 					loaded := []models.Report{existing}
-					_ = attachLines(h.DB, loaded)
+					_ = attachLines(tx, loaded)
 					out.Created = append(out.Created, loaded[0])
 					continue
 				}
 			}
-			return internal(c, "failed to create report")
+			if msg, ok := lineError(err); ok {
+				return out, &batchHTTPError{status: http.StatusBadRequest, msg: "create: " + msg}
+			}
+			return out, err
 		}
 		out.Created = append(out.Created, *item)
 	}
 
 	for _, in := range req.Updates {
 		if in.ID <= 0 {
-			return badRequest(c, "update: id is required")
+			return out, &batchHTTPError{status: http.StatusBadRequest, msg: "update: id is required"}
 		}
 		var existing models.Report
-		if err := h.DB.First(&existing, in.ID).Error; err != nil {
+		if err := tx.First(&existing, in.ID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return notFound(c, fmt.Sprintf("report %d not found", in.ID))
+				return out, &batchHTTPError{status: http.StatusNotFound, msg: fmt.Sprintf("report %d not found", in.ID)}
 			}
-			return internal(c, "database error")
+			return out, err
 		}
 		if !canAccessReport(c, &existing) {
-			return notFound(c, fmt.Sprintf("report %d not found", in.ID))
+			return out, &batchHTTPError{status: http.StatusNotFound, msg: fmt.Sprintf("report %d not found", in.ID)}
 		}
+		loaded := []models.Report{existing}
+		if err := attachLines(tx, loaded); err != nil {
+			return out, err
+		}
+		before := loaded[0]
+		before.Lines = append([]models.ReportLine(nil), loaded[0].Lines...)
+		updated := before
+		updated.Lines = append([]models.ReportLine(nil), before.Lines...)
 		if in.ProjectID > 0 {
-			existing.ProjectID = in.ProjectID
+			updated.ProjectID = in.ProjectID
 		}
 		if in.Lines != nil {
-			existing.Lines = in.Lines
-			existing.LinesSet = true
+			updated.Lines = in.Lines
+			updated.LinesSet = true
 		}
 		if in.Start != "" {
 			t, err := dto.ParseTime(in.Start)
 			if err != nil {
-				return badRequest(c, "update: invalid start time")
+				return out, &batchHTTPError{status: http.StatusBadRequest, msg: "update: invalid start time"}
 			}
-			existing.Start = t
+			updated.Start = t
 		}
 		if in.Stop == "" {
-			existing.Stop = nil
+			updated.Stop = nil
 		} else {
 			t, err := dto.ParseTime(in.Stop)
 			if err != nil {
-				return badRequest(c, "update: invalid stop time")
+				return out, &batchHTTPError{status: http.StatusBadRequest, msg: "update: invalid stop time"}
 			}
-			existing.Stop = &t
+			updated.Stop = &t
 		}
-		existing.Comment = in.Comment
+		updated.Comment = in.Comment
 		if cu := strings.TrimSpace(in.ClientUUID); cu != "" {
-			existing.ClientUUID = &cu
+			updated.ClientUUID = &cu
 		}
-		seq, err := database.NextReportSeq(h.DB)
-		if err != nil {
-			return internal(c, "failed to allocate seq")
-		}
-		existing.Seq = seq
-		existing.Modified = time.Now().UTC()
-		existing.Deleted = false
-		err = h.DB.Transaction(func(tx *gorm.DB) error {
-			return writeReport(tx, &existing, false)
-		})
-		if err != nil {
-			if msg, ok := lineError(err); ok {
-				return badRequest(c, "update: "+msg)
+		if in.Seq > 0 && in.Seq != before.Seq {
+			if samePushedWork(&before, updated.ProjectID, updated.Start, updated.Stop, updated.Comment, updated.Lines) {
+				out.Updated = append(out.Updated, before)
+				continue
 			}
-			return internal(c, "failed to update report")
+			return out, errSyncConflict
 		}
-		out.Updated = append(out.Updated, existing)
+		seq, err := database.NextReportSeq(tx)
+		if err != nil {
+			return out, err
+		}
+		updated.Seq = seq
+		updated.Modified = time.Now().UTC()
+		if err := writeReport(tx, &before, &updated, false); err != nil {
+			if msg, ok := lineError(err); ok {
+				status := http.StatusBadRequest
+				if errors.Is(err, errSyncConflict) {
+					status = http.StatusConflict
+				}
+				return out, &batchHTTPError{status: status, msg: "update: " + msg}
+			}
+			return out, err
+		}
+		out.Updated = append(out.Updated, updated)
 	}
+	return out, nil
+}
 
-	return ok(c, out)
+// scopedUserID is the signed-in user, or an admin's requested user.
+// Monthly reports, PDFs, and invoice marks all use it so they describe the same hours.
+func scopedUserID(c echo.Context, requested int64) (int64, error) {
+	selfID := middleware.UserIDFromContext(c)
+	if requested <= 0 || requested == selfID {
+		return selfID, nil
+	}
+	if !middleware.IsAdminFromContext(c) {
+		// A real error, not a response already written. Callers return it,
+		// and Echo writes the 403 once. Writing here returned nil and the
+		// handler continued with user id 0.
+		return 0, echo.NewHTTPError(http.StatusForbidden, "cannot view other users' reports")
+	}
+	return requested, nil
 }
 
 // Monthly returns aggregated monthly report data for the SPA.
@@ -1104,13 +1197,46 @@ func formatHM(d time.Duration) string {
 	return fmt.Sprintf("%02d:%02d", h, m)
 }
 
-// formatDecimalHours is reported time in hours with two decimals, the quantity
-// an invoice multiplies by the hourly cost. 90 minutes is 1.50.
-func formatDecimalHours(d time.Duration) string {
+// decimalHourHundredths is reported time rounded to 0.01 hour from whole
+// minutes, the same minutes formatHM prints. 90 minutes is 150 (1.50).
+// 20 minutes is 33 (0.33) and 40 minutes is 67 (0.67), which add to 1.00.
+func decimalHourHundredths(d time.Duration) int64 {
 	if d < 0 {
 		d = 0
 	}
-	return fmt.Sprintf("%.2f", d.Hours())
+	minutes := int64(d / time.Minute)
+	return (minutes*100 + 30) / 60
+}
+
+func formatHundredths(h int64) string {
+	if h < 0 {
+		h = 0
+	}
+	return fmt.Sprintf("%d.%02d", h/100, h%100)
+}
+
+// formatDecimalHours is reported time in hours with two decimals, the quantity
+// an invoice multiplies by the hourly cost. 90 minutes is 1.50.
+func formatDecimalHours(d time.Duration) string {
+	return formatHundredths(decimalHourHundredths(d))
+}
+
+// reconcileHourHundredths makes the project figures add up to the rounded
+// total. The last row absorbs the hundredths that per-row rounding gained or lost.
+func reconcileHourHundredths(parts []int64, total time.Duration) []int64 {
+	if len(parts) == 0 {
+		return parts
+	}
+	out := append([]int64(nil), parts...)
+	var sum int64
+	for _, h := range out {
+		sum += h
+	}
+	out[len(out)-1] += decimalHourHundredths(total) - sum
+	if out[len(out)-1] < 0 {
+		out[len(out)-1] = 0
+	}
+	return out
 }
 
 func canAccessReport(c echo.Context, r *models.Report) bool {
@@ -1195,6 +1321,9 @@ func (h *ReportsHandler) bindReport(c echo.Context, base *models.Report) (*model
 			if s != "" {
 				item.ClientUUID = &s
 			}
+		}
+		if v, ok := asInt64(raw["seq"]); ok {
+			item.SeenSeq = v
 		}
 		return item, nil
 	}

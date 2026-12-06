@@ -81,6 +81,9 @@ type Report struct {
 	// Lines is loaded explicitly. LinesSet is true when a write included "lines".
 	Lines    []ReportLine `gorm:"-" json:"lines,omitempty"`
 	LinesSet bool         `gorm:"-" json:"-"`
+	// SeenSeq is the sequence a client says it last stored. Zero means the
+	// body did not include seq, which is the web form. It is not a column.
+	SeenSeq int64 `gorm:"-" json:"-"`
 }
 
 // ReportLine is one project note on a report. The report's start/stop is not

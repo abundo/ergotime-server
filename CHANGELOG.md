@@ -8,10 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Fixed
 
+- The timesheet list, the PDF, the project totals, and marking a month invoiced all follow the signed-in user. An admin may pass `user_id`, the same way the monthly report does. A PDF no longer includes another user's hours, and marking invoiced no longer flags every user.
+- Editing only a comment keeps the day's split of hours across projects. Changing the length moves the difference onto that report's project. The split is removed when a project would go negative. A month marked invoiced rejects a change to the billed time. A comment can still be edited.
+- A batch of reports is one transaction. A later report that the server rejects does not leave the earlier ones stored. An update does not clear a delete. An update that names an older sequence is refused when the report on the server is different, and accepted when it is the same body sent again.
+- Two closed reports for the same user can no longer overlap. A report that ends when the next one starts is still allowed. An open report is not treated as covering the whole day. Two saves of the same user at the same moment wait for each other, so both cannot store the same interval. Reports that already overlap are left as they are.
+- The report sync ignores a max-age filter. The cursor is a sequence number, and a date filter made the client skip rows and then move past them.
+- The timesheet PDF's decimal hours add up to the month total. Each line is rounded from its minutes, and the last summary line absorbs the difference.
 - A report pushed by the desktop client is stored for the signed-in user. An admin account no longer keeps a client-supplied user id, which left the report off that user's monthly report.
 
 ### Added
 
+- Report and timesheet tests run against PostgreSQL. A local `go test` starts a throwaway database with podman. The development database is not used.
 - `ergotime-server --version` prints the server version. The same string is on the sign-in page, beside the name in the header, and in the `version` field of `GET /healthz`. A clean checkout of the tag `vX.Y.Z` prints `X.Y.Z`. Any other build appends `+` and the git SHA-1, and `.dirty` when the worktree has changes.
 
 ### Changed

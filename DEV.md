@@ -50,3 +50,5 @@ make test
 ```
 
 `make test` is `go test ./...`. The Vue app has no separate test script.
+
+Report and timesheet tests that write rows use PostgreSQL, not SQLite. The server's sequences and partial indexes are Postgres. With `ERGOTIME_TEST_DSN` unset, `go test` starts a throwaway `postgres:16-alpine` container with podman and removes it afterwards. The database name must not be `ergotime`, so the development database on port 5432 is left alone. CI sets `ERGOTIME_TEST_DSN` to its own Postgres service.

@@ -65,6 +65,11 @@ func (h *TimesheetsHandler) List(c echo.Context) error {
 	if err != nil {
 		return badRequest(c, err.Error())
 	}
+	requestedUser, _ := strconv.ParseInt(c.QueryParam("user_id"), 10, 64)
+	userID, err := scopedUserID(c, requestedUser)
+	if err != nil {
+		return err
+	}
 
 	type custAgg struct {
 		CustomerID  int64
@@ -80,7 +85,7 @@ func (h *TimesheetsHandler) List(c echo.Context) error {
 			COUNT(*) AS entry_count,
 			BOOL_AND(r.invoiced) AS all_invoiced`).
 		Joins("JOIN project p ON p._id = r.project_id").
-		Where("r.deleted = ? AND r.stop IS NOT NULL AND r.start >= ? AND r.start < ?", false, start, end).
+		Where("r.user_id = ? AND r.deleted = ? AND r.stop IS NOT NULL AND r.start >= ? AND r.start < ?", userID, false, start, end).
 		Group("p.customer_id").
 		Having("COUNT(*) > 0").
 		Scan(&aggs).Error
@@ -142,6 +147,10 @@ func (h *TimesheetsHandler) MarkInvoiced(c echo.Context) error {
 	if req.Invoiced != nil {
 		invoiced = *req.Invoiced
 	}
+	userID, err := scopedUserID(c, req.UserID)
+	if err != nil {
+		return err
+	}
 
 	var cust models.Customer
 	if err := h.DB.First(&cust, req.CustomerID).Error; err != nil {
@@ -153,9 +162,9 @@ func (h *TimesheetsHandler) MarkInvoiced(c echo.Context) error {
 
 	res := h.DB.Model(&models.Report{}).
 		Where(
-			`project_id IN (SELECT _id FROM project WHERE customer_id = ?)
-			 AND deleted = ? AND stop IS NOT NULL AND start >= ? AND start < ?`,
-			req.CustomerID, false, start, end,
+			`user_id = ? AND deleted = ? AND stop IS NOT NULL AND start >= ? AND start < ?
+			 AND (customer_id = ? OR project_id IN (SELECT _id FROM project WHERE customer_id = ?))`,
+			userID, false, start, end, req.CustomerID, req.CustomerID,
 		).
 		Update("invoiced", invoiced)
 	if res.Error != nil {
@@ -174,9 +183,14 @@ func (h *TimesheetsHandler) MarkInvoiced(c echo.Context) error {
 // Includes active customer projects with zero time so time can be moved onto them.
 // GET /api/timesheets/projects?month=YYYY-MM&customer_id=N
 func (h *TimesheetsHandler) Projects(c echo.Context) error {
-	monthStr, start, end, _, err := h.monthRange(c, c.QueryParam("month"))
+	monthStr, start, end, loc, err := h.monthRange(c, c.QueryParam("month"))
 	if err != nil {
 		return badRequest(c, err.Error())
+	}
+	requestedUser, _ := strconv.ParseInt(c.QueryParam("user_id"), 10, 64)
+	userID, err := scopedUserID(c, requestedUser)
+	if err != nil {
+		return err
 	}
 	customerID, err := strconv.ParseInt(c.QueryParam("customer_id"), 10, 64)
 	if err != nil || customerID <= 0 {
@@ -191,7 +205,7 @@ func (h *TimesheetsHandler) Projects(c echo.Context) error {
 		return internal(c, "database error")
 	}
 
-	resp, err := h.buildTimesheetProjects(customerID, monthStr, start, end)
+	resp, err := h.buildTimesheetProjects(customerID, userID, monthStr, start, end, loc)
 	if err != nil {
 		return internal(c, "failed to load project totals")
 	}
@@ -199,9 +213,10 @@ func (h *TimesheetsHandler) Projects(c echo.Context) error {
 }
 
 func (h *TimesheetsHandler) buildTimesheetProjects(
-	customerID int64,
+	customerID, userID int64,
 	monthStr string,
 	start, end time.Time,
+	loc *time.Location,
 ) (dto.TimesheetProjectsResponse, error) {
 	var projects []models.Project
 	if err := h.DB.Where("customer_id = ?", customerID).Order("name ASC").Find(&projects).Error; err != nil {
@@ -210,9 +225,9 @@ func (h *TimesheetsHandler) buildTimesheetProjects(
 
 	var reports []models.Report
 	err := h.DB.Where(
-		`project_id IN (SELECT _id FROM project WHERE customer_id = ?)
-		 AND deleted = ? AND stop IS NOT NULL AND start >= ? AND start < ?`,
-		customerID, false, start, end,
+		`user_id = ? AND deleted = ? AND stop IS NOT NULL AND start >= ? AND start < ?
+		 AND (customer_id = ? OR project_id IN (SELECT _id FROM project WHERE customer_id = ?))`,
+		userID, false, start, end, customerID, customerID,
 	).Find(&reports).Error
 	if err != nil {
 		return dto.TimesheetProjectsResponse{}, err
@@ -239,7 +254,7 @@ func (h *TimesheetsHandler) buildTimesheetProjects(
 		if durationSeconds(r) <= 0 {
 			continue
 		}
-		key := reportDayKey(r, time.UTC)
+		key := reportDayKey(r, loc)
 		grouped[key] = append(grouped[key], r)
 	}
 	for key, dayReports := range grouped {
@@ -391,13 +406,14 @@ func (h *TimesheetsHandler) Reallocate(c echo.Context) error {
 		moves = append(moves, move{from: m.FromProjectID, to: m.ToProjectID, sec: sec})
 	}
 
-	// Refuse when any entry is already invoiced.
+	// Refuse when this user's month is already invoiced.
+	userID := middleware.UserIDFromContext(c)
 	var invoicedCount int64
 	if err := h.DB.Model(&models.Report{}).
 		Where(
-			`project_id IN (SELECT _id FROM project WHERE customer_id = ?)
-			 AND deleted = ? AND stop IS NOT NULL AND start >= ? AND start < ? AND invoiced = ?`,
-			req.CustomerID, false, start, end, true,
+			`user_id = ? AND deleted = ? AND stop IS NOT NULL AND start >= ? AND start < ? AND invoiced = ?
+			 AND (customer_id = ? OR project_id IN (SELECT _id FROM project WHERE customer_id = ?))`,
+			userID, false, start, end, true, req.CustomerID, req.CustomerID,
 		).Count(&invoicedCount).Error; err != nil {
 		return internal(c, "database error")
 	}
@@ -406,7 +422,6 @@ func (h *TimesheetsHandler) Reallocate(c echo.Context) error {
 	}
 
 	err = h.DB.Transaction(func(tx *gorm.DB) error {
-		userID := middleware.UserIDFromContext(c)
 		for _, mv := range moves {
 			if err := moveTimeBetweenProjects(tx, userID, req.CustomerID, dayStart.Format("2006-01-02"), dayStart, dayEnd, mv.from, mv.to, mv.sec); err != nil {
 				return err
@@ -422,7 +437,7 @@ func (h *TimesheetsHandler) Reallocate(c echo.Context) error {
 		return internal(c, "failed to reallocate time")
 	}
 
-	resp, err := h.buildTimesheetProjects(req.CustomerID, monthStr, start, end)
+	resp, err := h.buildTimesheetProjects(req.CustomerID, userID, monthStr, start, end, loc)
 	if err != nil {
 		return internal(c, "failed to load project totals")
 	}
@@ -440,6 +455,11 @@ func (h *TimesheetsHandler) PDF(c echo.Context) error {
 	if err != nil {
 		return badRequest(c, err.Error())
 	}
+	requestedUser, _ := strconv.ParseInt(c.QueryParam("user_id"), 10, 64)
+	userID, err := scopedUserID(c, requestedUser)
+	if err != nil {
+		return err
+	}
 	customerID, err := strconv.ParseInt(c.QueryParam("customer_id"), 10, 64)
 	if err != nil || customerID <= 0 {
 		return badRequest(c, "customer_id is required")
@@ -455,9 +475,9 @@ func (h *TimesheetsHandler) PDF(c echo.Context) error {
 
 	var reports []models.Report
 	err = h.DB.Where(
-		`(customer_id = ? OR project_id IN (SELECT _id FROM project WHERE customer_id = ?))
-		 AND deleted = ? AND stop IS NOT NULL AND start >= ? AND start < ?`,
-		customerID, customerID, false, start, end,
+		`user_id = ? AND deleted = ? AND stop IS NOT NULL AND start >= ? AND start < ?
+		 AND (customer_id = ? OR project_id IN (SELECT _id FROM project WHERE customer_id = ?))`,
+		userID, false, start, end, customerID, customerID,
 	).Order("start ASC").Find(&reports).Error
 	if err != nil {
 		return internal(c, "failed to load reports")
@@ -1064,6 +1084,16 @@ func writeProjectSummaryTable(
 	}
 	writeSummaryHeader()
 
+	parts := make([]int64, len(summaries))
+	for i, s := range summaries {
+		parts[i] = decimalHourHundredths(s.Duration)
+	}
+	parts = reconcileHourHundredths(parts, grandTotal)
+	var hourSum int64
+	for _, h := range parts {
+		hourSum += h
+	}
+
 	for i, s := range summaries {
 		if pdf.GetY()+rowH > pageH-bottom {
 			pdf.AddPage()
@@ -1078,7 +1108,7 @@ func writeProjectSummaryTable(
 		pdf.SetFont("Arial", "", 9)
 		pdf.CellFormat(colProject, rowH, tr(s.Name), "1", 0, "L", true, 0, "")
 		pdf.CellFormat(colAmount, rowH, formatHM(s.Duration), "1", 0, "C", true, 0, "")
-		pdf.CellFormat(colHours, rowH, formatDecimalHours(s.Duration), "1", 0, "C", true, 0, "")
+		pdf.CellFormat(colHours, rowH, formatHundredths(parts[i]), "1", 0, "C", true, 0, "")
 		pdf.CellFormat(colUnit, rowH, tr(s.Unit), "1", 1, "C", true, 0, "")
 	}
 
@@ -1086,7 +1116,7 @@ func writeProjectSummaryTable(
 	pdf.SetFillColor(220, 235, 250)
 	pdf.CellFormat(colProject, rowH, "Total (reported time)", "1", 0, "R", true, 0, "")
 	pdf.CellFormat(colAmount, rowH, formatHM(grandTotal), "1", 0, "C", true, 0, "")
-	pdf.CellFormat(colHours, rowH, formatDecimalHours(grandTotal), "1", 0, "C", true, 0, "")
+	pdf.CellFormat(colHours, rowH, formatHundredths(hourSum), "1", 0, "C", true, 0, "")
 	pdf.CellFormat(colUnit, rowH, "", "1", 1, "C", true, 0, "")
 }
 

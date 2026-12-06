@@ -190,6 +190,8 @@ type TimesheetInvoiceRequest struct {
 	CustomerID int64  `json:"customer_id"`
 	Month      string `json:"month"` // YYYY-MM
 	Invoiced   *bool  `json:"invoiced"`
+	// UserID is optional. Empty means the signed-in user. Only an admin may name someone else.
+	UserID int64 `json:"user_id"`
 }
 
 // TimesheetProjectRow is one project's aggregated reported time for a customer/month.
