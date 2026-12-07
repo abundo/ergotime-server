@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Added
+
+- The monthly report can correct a report in place. Start, stop, project, and comment are edited on the day row and saved on that same report. A comment can be changed while the month is invoiced. The time and the project stay as they are until the month is unmarked.
+
+### Fixed
+
+- Saving a comment, and leaving the clocks unchanged, keeps the stored start and stop, including leftover seconds. Changing a clock still requires a whole minute and a length of at least one minute.
+
 ## [1.2.0] - 2026-12-06
 
 ### Fixed

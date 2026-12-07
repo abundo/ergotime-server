@@ -979,12 +979,15 @@ func monthlyDays(days []timesheetDay, byDate map[string][]models.Report, project
 				notes = []dto.MonthlyNote{{}}
 			}
 			md.Entries = append(md.Entries, dto.MonthlyEntry{
-				ID:    e.ID,
-				Start: e.Start,
-				Stop:  e.Stop,
-				Hours: e.Duration.Hours(),
-				HM:    e.Length,
-				Notes: notes,
+				ID:        e.ID,
+				ProjectID: e.ProjectID,
+				Start:     e.Start,
+				Stop:      e.Stop,
+				StartAt:   e.StartAt.Format(time.RFC3339),
+				StopAt:    e.StopAt.Format(time.RFC3339),
+				Hours:     e.Duration.Hours(),
+				HM:        e.Length,
+				Notes:     notes,
 			})
 		}
 		out = append(out, md)
@@ -1035,7 +1038,13 @@ func notesForDayProjects(own []timesheetNote, dayProjects []timesheetNote, billi
 			if project == "" {
 				project = p.Project
 			}
-			note := dto.MonthlyNote{ProjectID: n.ProjectID, Project: project, Comment: n.Comment}
+			note := dto.MonthlyNote{
+				ProjectID: n.ProjectID,
+				Project:   project,
+				Comment:   n.Comment,
+				Owned:     namedHere,
+				Position:  n.Position,
+			}
 			if namedHere && !seenProject[n.ProjectID] {
 				seenProject[n.ProjectID] = true
 				note.LengthHM = formatHM(time.Duration(billing[n.ProjectID]) * time.Second)

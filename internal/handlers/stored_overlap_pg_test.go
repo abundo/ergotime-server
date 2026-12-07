@@ -118,7 +118,7 @@ func TestPG_StoredOverlapsStayOnTheMonthlyReportAndBlockNewWrites(t *testing.T) 
 		t.Fatal("comment edit changed the other overlapping report")
 	}
 
-	// A stored row with leftover seconds cannot be saved again until the times are whole minutes.
+	// A comment edit keeps leftover seconds. Changing the clock still has to land on a minute.
 	seconds := callAs(t, fx.user, false, http.MethodPut, "/api/reports/"+itoa(ids["ov-5933"]), map[string]any{
 		"project_id": fx.projA,
 		"start":      "2026-01-23T09:12:07Z",
@@ -126,12 +126,27 @@ func TestPG_StoredOverlapsStayOnTheMonthlyReportAndBlockNewWrites(t *testing.T) 
 		"comment":    "ov-5933-note",
 		"lines":      []map[string]any{{"project_id": fx.projA, "comment": "ov-5933-note"}},
 	}, "id", itoa(ids["ov-5933"]), reports.Update)
-	mustStatus(t, seconds, http.StatusBadRequest)
-	if msg := errorMessage(t, seconds); !strings.Contains(msg, "minute") {
+	mustStatus(t, seconds, http.StatusOK)
+	keptSeconds := loadReport(t, ids["ov-5933"])
+	if keptSeconds.Comment != "ov-5933-note" {
+		t.Fatalf("comment %q", keptSeconds.Comment)
+	}
+	if !keptSeconds.Start.Equal(time.Date(2026, 1, 23, 9, 12, 7, 0, time.UTC)) || keptSeconds.Stop == nil || !keptSeconds.Stop.Equal(time.Date(2026, 1, 23, 14, 27, 46, 0, time.UTC)) {
+		t.Fatalf("comment edit moved the clocks: %v .. %v", keptSeconds.Start, keptSeconds.Stop)
+	}
+	shifted := callAs(t, fx.user, false, http.MethodPut, "/api/reports/"+itoa(ids["ov-5933"]), map[string]any{
+		"project_id": fx.projA,
+		"start":      "2026-01-23T09:12:08Z",
+		"stop":       "2026-01-23T14:27:46Z",
+		"comment":    "ov-5933-shifted",
+		"lines":      []map[string]any{{"project_id": fx.projA, "comment": "ov-5933-shifted"}},
+	}, "id", itoa(ids["ov-5933"]), reports.Update)
+	mustStatus(t, shifted, http.StatusBadRequest)
+	if msg := errorMessage(t, shifted); !strings.Contains(msg, "minute") {
 		t.Fatalf("message %q", msg)
 	}
-	if loadReport(t, ids["ov-5933"]).Comment != "ov-5933" {
-		t.Fatal("rejected seconds edit changed the comment")
+	if loadReport(t, ids["ov-5933"]).Comment != "ov-5933-note" {
+		t.Fatal("rejected clock edit changed the comment")
 	}
 
 	longer := callAs(t, fx.user, false, http.MethodPut, "/api/reports/"+itoa(ids["ov-6202"]), map[string]any{

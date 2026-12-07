@@ -31,15 +31,19 @@ type timesheetNote struct {
 	Project   string
 	Comment   string
 	Length    string
+	Position  int
 }
 
 type timesheetDayEntry struct {
-	ID       int64
-	Start    string
-	Stop     string
-	Length   string
-	Duration time.Duration
-	Notes    []timesheetNote
+	ID        int64
+	ProjectID int64
+	Start     string
+	Stop      string
+	StartAt   time.Time
+	StopAt    time.Time
+	Length    string
+	Duration  time.Duration
+	Notes     []timesheetNote
 }
 
 type timesheetDay struct {
@@ -572,11 +576,12 @@ func notesForReport(r models.Report, names map[int64]string) []timesheetNote {
 		}}
 	}
 	notes := make([]timesheetNote, 0, len(r.Lines))
-	for _, ln := range r.Lines {
+	for i, ln := range r.Lines {
 		notes = append(notes, timesheetNote{
 			ProjectID: ln.ProjectID,
 			Project:   projectDisplayName(ln.ProjectID, names),
 			Comment:   ln.Comment,
+			Position:  i,
 		})
 	}
 	return notes
@@ -606,12 +611,15 @@ func groupReportsByDay(reports []models.Report, names map[int64]string, loc *tim
 			cur = &timesheetDay{Date: dateStr}
 		}
 		cur.Entries = append(cur.Entries, timesheetDayEntry{
-			ID:       r.ID,
-			Start:    r.Start.In(loc).Format("15:04"),
-			Stop:     r.Stop.In(loc).Format("15:04"),
-			Length:   formatHM(dur),
-			Duration: dur,
-			Notes:    notesForReport(r, names),
+			ID:        r.ID,
+			ProjectID: r.ProjectID,
+			Start:     r.Start.In(loc).Format("15:04"),
+			Stop:      r.Stop.In(loc).Format("15:04"),
+			StartAt:   r.Start.UTC(),
+			StopAt:    r.Stop.UTC(),
+			Length:    formatHM(dur),
+			Duration:  dur,
+			Notes:     notesForReport(r, names),
 		})
 		cur.Total += dur
 		grandTotal += dur

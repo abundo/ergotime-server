@@ -186,6 +186,38 @@ func TestPG_MonthlyPageInTheBrowser(t *testing.T) {
 		t.Fatalf("month total changed or the split is missing:\n%s", text)
 	}
 
+	edited := page.eval(`(async () => {
+		const set = (el, value) => {
+			const proto = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value");
+			proto.set.call(el, value);
+			el.dispatchEvent(new Event("input", { bubbles: true }));
+		};
+		const edit = [...document.querySelectorAll("button")].find((el) => el.textContent.trim() === "Edit");
+		if (!edit) throw new Error("no edit button");
+		edit.click();
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		const area = [...document.querySelectorAll("textarea")].find((el) => el.value.includes("alpha-june"));
+		if (!area) throw new Error("no comment field");
+		set(area, "alpha-june fixed");
+		const save = [...document.querySelectorAll("button")].find((el) => el.textContent.trim() === "Save");
+		if (!save) throw new Error("no save button");
+		save.click();
+		const deadline = Date.now() + 8000;
+		let text = "";
+		while (Date.now() < deadline) {
+			text = document.body.innerText;
+			if (text.includes("Report updated") || text.includes("Validation") || text.includes("Error")) return text;
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+		return text;
+	})()`)
+	if !strings.Contains(edited, "Report updated") || !strings.Contains(edited, "alpha-june fixed") {
+		t.Fatalf("inline edit did not save the comment:\n%s", edited)
+	}
+	if !strings.Contains(edited, "02:00") {
+		t.Fatalf("comment edit changed the month total:\n%s", edited)
+	}
+
 	page.clickButton("Mark as invoiced")
 	page.waitText("This month is marked invoiced", 15*time.Second)
 	disabled := page.eval(`(() => {

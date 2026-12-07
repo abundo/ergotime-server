@@ -113,7 +113,8 @@
             </div>
 
             <p v-if="cust.invoiced" class="muted mt-0 mb-3" style="font-size: 0.85rem">
-                This month is marked invoiced — unmark it before moving time.
+                This month is marked invoiced. A comment can still be corrected. Unmark invoiced before moving time or
+                changing a report's time or project.
             </p>
             <p v-else-if="projectId" class="muted mt-0 mb-3" style="font-size: 0.85rem">
                 Clear the project filter to move time.
@@ -135,14 +136,74 @@
                         <template v-for="(entry, ei) in day.entries" :key="entry.id || ei">
                             <tr v-for="(note, ni) in entryNotes(entry)" :key="ni" :class="{ stripe: ei % 2 === 1 }">
                                 <td v-if="ni === 0" class="num" :rowspan="entryNotes(entry).length">
-                                    {{ entry.start }}
+                                    <InputText
+                                        v-if="isEditing(entry)"
+                                        v-model="draft.start"
+                                        class="time-edit"
+                                        aria-label="Start"
+                                        :disabled="cust.invoiced"
+                                    />
+                                    <template v-else>{{ entry.start }}</template>
+                                    <div v-if="!isEditing(entry)">
+                                        <Button label="Edit" text size="small" @click="beginEdit(cust, day, entry)" />
+                                    </div>
                                 </td>
                                 <td v-if="ni === 0" class="num" :rowspan="entryNotes(entry).length">
-                                    {{ entry.stop }}
+                                    <InputText
+                                        v-if="isEditing(entry)"
+                                        v-model="draft.stop"
+                                        class="time-edit"
+                                        aria-label="Stop"
+                                        :disabled="cust.invoiced"
+                                    />
+                                    <template v-else>{{ entry.stop }}</template>
                                 </td>
-                                <td class="project" :class="{ sep: ni > 0 }">{{ note.project }}</td>
-                                <td class="comment" :class="{ sep: ni > 0 }">{{ note.comment }}</td>
+                                <td class="project" :class="{ sep: ni > 0 }">
+                                    <Select
+                                        v-if="isEditing(entry) && note.owned"
+                                        v-model="draft.lines[lineIndex(note)].project_id"
+                                        :options="draftProjectOptions()"
+                                        option-label="label"
+                                        option-value="value"
+                                        class="w-full"
+                                        :disabled="cust.invoiced"
+                                        :aria-label="'Project ' + (note.position + 1)"
+                                    />
+                                    <template v-else>{{ note.project }}</template>
+                                </td>
+                                <td class="comment" :class="{ sep: ni > 0 }">
+                                    <Textarea
+                                        v-if="isEditing(entry) && note.owned"
+                                        v-model="draft.lines[lineIndex(note)].comment"
+                                        class="w-full comment-line"
+                                        rows="1"
+                                        auto-resize
+                                        :aria-label="'Comment ' + (note.position + 1)"
+                                    />
+                                    <template v-else>{{ note.comment }}</template>
+                                </td>
                                 <td class="num" :class="{ sep: ni > 0 }">{{ note.length_hm }}</td>
+                            </tr>
+                            <tr v-if="isEditing(entry)" class="edit-actions">
+                                <td colspan="5">
+                                    <span v-if="cust.invoiced" class="muted edit-hint">
+                                        Only the comment is saved while this month is invoiced.
+                                    </span>
+                                    <Button
+                                        label="Save"
+                                        icon="pi pi-check"
+                                        size="small"
+                                        :loading="savingId === entry.id"
+                                        @click="saveEdit(entry)"
+                                    />
+                                    <Button
+                                        label="Cancel"
+                                        text
+                                        size="small"
+                                        :disabled="savingId === entry.id"
+                                        @click="cancelEdit"
+                                    />
+                                </td>
                             </tr>
                         </template>
                         <tr class="day-total">
@@ -245,10 +306,11 @@ import { computed, onMounted, ref } from "vue";
 import { useToast } from "primevue/usetoast";
 import InputText from "primevue/inputtext";
 import Select from "primevue/select";
+import Textarea from "primevue/textarea";
 import Button from "primevue/button";
 import Tag from "primevue/tag";
 import api, { errorMessage } from "@/api/client";
-import { currentMonth, weekdayName } from "@/utils/datetime";
+import { currentMonth, floorUtcMinute, fromLocalInput, reportIntervalError, weekdayName } from "@/utils/datetime";
 
 const toast = useToast();
 const loading = ref(false);
@@ -262,6 +324,9 @@ const pdfLoadingId = ref(null);
 const invoiceLoadingId = ref(null);
 const moveLoadingKey = ref("");
 const moveByDay = ref({});
+const editingId = ref(null);
+const savingId = ref(null);
+const draft = ref(null);
 
 const customerOptions = computed(() => customers.value.map((c) => ({ label: c.name, value: c.id })));
 
@@ -288,6 +353,197 @@ function dayHeading(date) {
 function entryNotes(entry) {
     if (entry?.notes?.length) return entry.notes;
     return [{ project: "", comment: "" }];
+}
+
+function ownedNotes(entry) {
+    return entryNotes(entry)
+        .filter((note) => note.owned && note.project_id)
+        .slice()
+        .sort((a, b) => (a.position || 0) - (b.position || 0));
+}
+
+function isEditing(entry) {
+    return !!entry && editingId.value === entry.id && !!draft.value;
+}
+
+function lineIndex(note) {
+    const pos = note?.position || 0;
+    const lines = draft.value?.lines || [];
+    const index = lines.findIndex((line) => line.position === pos);
+    return index < 0 ? 0 : index;
+}
+
+function beginEdit(cust, day, entry) {
+    const lines = ownedNotes(entry).map((note) => ({
+        project_id: note.project_id,
+        comment: note.comment || "",
+        position: note.position || 0,
+    }));
+    if (!lines.length || !entry?.id) return;
+    editingId.value = entry.id;
+    draft.value = {
+        customerId: cust.customer_id,
+        invoiced: !!cust.invoiced,
+        date: day.date,
+        anchorId: entry.project_id || lines[0].project_id,
+        start: entry.start || "",
+        stop: entry.stop || "",
+        originalStart: entry.start || "",
+        originalStop: entry.stop || "",
+        startAt: entry.start_at,
+        stopAt: entry.stop_at,
+        originalProjects: lines.map((line) => line.project_id),
+        lines,
+    };
+}
+
+function cancelEdit() {
+    editingId.value = null;
+    draft.value = null;
+}
+
+function draftProjectOptions() {
+    const selected = new Set((draft.value?.lines || []).map((line) => line.project_id));
+    const list = projects.value.filter(
+        (project) =>
+            project.customer_id === draft.value?.customerId && (project.active !== false || selected.has(project.id)),
+    );
+    list.sort((a, b) => a.name.localeCompare(b.name));
+    return list.map((project) => ({ label: project.name, value: project.id }));
+}
+
+function parseClock(value) {
+    const match = String(value || "")
+        .trim()
+        .match(/^(\d{1,2}):(\d{2})$/);
+    if (!match) return null;
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    if (hour > 23 || minute > 59) return null;
+    return hour * 60 + minute;
+}
+
+function clockKey(value) {
+    const minutes = parseClock(value);
+    return minutes == null ? "" : String(minutes);
+}
+
+function nextDate(isoDate) {
+    const match = String(isoDate || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!match) return isoDate;
+    const next = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1));
+    const month = String(next.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(next.getUTCDate()).padStart(2, "0");
+    return `${next.getUTCFullYear()}-${month}-${day}`;
+}
+
+function wallIso(date, hm) {
+    const minutes = parseClock(hm);
+    if (minutes == null) return null;
+    const hour = String(Math.floor(minutes / 60)).padStart(2, "0");
+    const minute = String(minutes % 60).padStart(2, "0");
+    return floorUtcMinute(fromLocalInput(`${date} ${hour}:${minute}`));
+}
+
+async function saveEdit(entry) {
+    const current = draft.value;
+    if (!current || editingId.value !== entry.id) return;
+    const lines = current.lines.map((line) => ({
+        project_id: line.project_id,
+        comment: line.comment || "",
+    }));
+    if (lines.some((line) => !line.project_id)) {
+        toast.add({ severity: "warn", summary: "Validation", detail: "Choose a project", life: 3000 });
+        return;
+    }
+    if (new Set(lines.map((line) => line.project_id)).size !== lines.length) {
+        toast.add({
+            severity: "warn",
+            summary: "Validation",
+            detail: "Each project can be on the report once",
+            life: 3000,
+        });
+        return;
+    }
+    if (lines.length > 1 && lines.some((line) => !line.comment.trim())) {
+        toast.add({
+            severity: "warn",
+            summary: "Validation",
+            detail: "Each project on this report needs a comment",
+            life: 4000,
+        });
+        return;
+    }
+    const clocksSame =
+        clockKey(current.start) === clockKey(current.originalStart) &&
+        clockKey(current.stop) === clockKey(current.originalStop);
+    const projectsSame = lines.every((line, index) => line.project_id === current.originalProjects[index]);
+    if (current.invoiced && (!clocksSame || !projectsSame)) {
+        toast.add({
+            severity: "warn",
+            summary: "Invoiced",
+            detail: "Unmark invoiced before changing the time or the project",
+            life: 4000,
+        });
+        return;
+    }
+    let start = current.startAt;
+    let stop = current.stopAt;
+    if (!clocksSame) {
+        const startMin = parseClock(current.start);
+        const stopMin = parseClock(current.stop);
+        if (startMin == null || stopMin == null) {
+            toast.add({
+                severity: "warn",
+                summary: "Validation",
+                detail: "Use times as HH:MM (24-hour)",
+                life: 3500,
+            });
+            return;
+        }
+        const originalCrosses = parseClock(current.originalStop) <= parseClock(current.originalStart);
+        const editedCrosses = stopMin <= startMin;
+        if (editedCrosses && !originalCrosses) {
+            toast.add({
+                severity: "warn",
+                summary: "Validation",
+                detail: "Stop has to be later than start on the same day",
+                life: 4000,
+            });
+            return;
+        }
+        start = wallIso(current.date, current.start);
+        stop = wallIso(editedCrosses ? nextDate(current.date) : current.date, current.stop);
+        const intervalError = reportIntervalError(start, stop);
+        if (!start || !stop || intervalError) {
+            toast.add({
+                severity: "warn",
+                summary: "Validation",
+                detail: "Report must be at least 1 minute. Stop is the next minute, so 12:20 ends at 12:21.",
+                life: 4000,
+            });
+            return;
+        }
+    }
+    let anchor = current.anchorId;
+    if (!lines.some((line) => line.project_id === anchor)) anchor = lines[0].project_id;
+    savingId.value = entry.id;
+    try {
+        await api.put(`/reports/${entry.id}`, {
+            customer_id: current.customerId,
+            project_id: anchor,
+            start,
+            stop,
+            lines,
+        });
+        cancelEdit();
+        await load();
+        toast.add({ severity: "success", summary: "Report updated", life: 2000 });
+    } catch (err) {
+        toast.add({ severity: "error", summary: "Error", detail: errorMessage(err), life: 5000 });
+    } finally {
+        savingId.value = null;
+    }
 }
 
 function moveKey(cust, day) {
@@ -617,6 +873,26 @@ onMounted(async () => {
 }
 .sheet td.comment {
     white-space: pre-wrap;
+}
+.time-edit {
+    width: 5.2rem;
+    text-align: center;
+}
+.sheet :deep(textarea.comment-line) {
+    min-height: 2.2rem;
+    resize: none;
+    overflow: hidden;
+}
+.sheet tr.edit-actions td {
+    border: none;
+    background: #f4f7fb;
+    text-align: left;
+    padding-top: 0.4rem;
+}
+.edit-hint {
+    display: inline-block;
+    margin-right: 0.75rem;
+    font-size: 0.85rem;
 }
 .sheet td.sep {
     border-top: 1px solid #d2d2d2;

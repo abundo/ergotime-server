@@ -145,17 +145,21 @@ func TestBuildMonthlyCustomers_EachReportListsTheDaysProjects(t *testing.T) {
 	if len(morning) != 2 || len(afternoon) != 2 {
 		t.Fatalf("morning=%+v afternoon=%+v", morning, afternoon)
 	}
-	if morning[0].Project != "SYSADM" || morning[0].Comment != "flytt av server" || morning[0].LengthHM != "02:52" {
+	if morning[0].Project != "SYSADM" || morning[0].Comment != "flytt av server" || morning[0].LengthHM != "02:52" || !morning[0].Owned {
 		t.Fatalf("morning sysadm: %+v", morning[0])
 	}
-	if morning[1].Project != "Wholesale" || morning[1].Comment != "" || morning[1].LengthHM != "" {
+	if morning[1].Project != "Wholesale" || morning[1].Comment != "" || morning[1].LengthHM != "" || morning[1].Owned {
 		t.Fatalf("morning wholesale: %+v", morning[1])
 	}
-	if afternoon[0].Project != "SYSADM" || afternoon[0].Comment != "" || afternoon[0].LengthHM != "" {
+	if afternoon[0].Project != "SYSADM" || afternoon[0].Comment != "" || afternoon[0].LengthHM != "" || afternoon[0].Owned {
 		t.Fatalf("afternoon sysadm: %+v", afternoon[0])
 	}
-	if afternoon[1].Project != "Wholesale" || afternoon[1].Comment != "" || afternoon[1].LengthHM != "03:25" {
+	if afternoon[1].Project != "Wholesale" || afternoon[1].Comment != "" || afternoon[1].LengthHM != "03:25" || !afternoon[1].Owned {
 		t.Fatalf("afternoon wholesale: %+v", afternoon[1])
+	}
+	entry := got[0].Days[0].Entries[0]
+	if entry.ProjectID != 66 || entry.StartAt != "2026-10-09T09:16:00Z" || entry.StopAt != "2026-10-09T12:08:00Z" {
+		t.Fatalf("entry identity: %+v", entry)
 	}
 }
 

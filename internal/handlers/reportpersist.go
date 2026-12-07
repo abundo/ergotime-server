@@ -123,6 +123,13 @@ func applyLines(tx *gorm.DB, item *models.Report) error {
 	return nil
 }
 
+func sameInstants(before, after *models.Report) bool {
+	if before == nil || after == nil {
+		return false
+	}
+	return before.Start.UTC().Equal(after.Start.UTC()) && sameStopTime(before.Stop, after.Stop)
+}
+
 func sameStopTime(a, b *time.Time) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
@@ -272,8 +279,12 @@ func writeReport(tx *gorm.DB, before *models.Report, item *models.Report, isNew 
 		stop := item.Stop.UTC()
 		item.Stop = &stop
 	}
-	if err := validateReportTimes(item.Start, item.Stop); err != nil {
-		return err
+	// A spelling fix sends the stored instants back. Reports already saved
+	// with leftover seconds stay that way until the clock itself changes.
+	if !sameInstants(before, item) {
+		if err := validateReportTimes(item.Start, item.Stop); err != nil {
+			return err
+		}
 	}
 	if !isNew && before != nil && before.Deleted {
 		return errReportDeleted

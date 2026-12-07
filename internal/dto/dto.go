@@ -149,23 +149,32 @@ type MonthlyDay struct {
 
 // MonthlyNote is one project and the comment written for that project on this
 // report. Every report on a day lists every project named anywhere that day.
-// A project this report did not mention has an empty comment and no length.
-// LengthHM is that project's share of the whole day, set on the first report
-// that names the project and empty after that.
+// A project this report did not mention has an empty comment, no length, and
+// Owned false. LengthHM is that project's share of the whole day, set on the
+// first report that names the project and empty after that.
+// Position is the report line order when Owned is true.
 type MonthlyNote struct {
 	ProjectID int64  `json:"project_id"`
 	Project   string `json:"project"`
 	Comment   string `json:"comment"`
 	LengthHM  string `json:"length_hm,omitempty"`
+	Owned     bool   `json:"owned"`
+	Position  int    `json:"position,omitempty"`
 }
 
 type MonthlyEntry struct {
-	ID    int64         `json:"id"`
-	Start string        `json:"start"`
-	Stop  string        `json:"stop"`
-	Hours float64       `json:"hours"`
-	HM    string        `json:"hm"`
-	Notes []MonthlyNote `json:"notes"`
+	ID        int64  `json:"id"`
+	ProjectID int64  `json:"project_id"`
+	Start     string `json:"start"`
+	Stop      string `json:"stop"`
+	// StartAt and StopAt are the stored instants. The clocks above are only
+	// the display. An edit that leaves the clocks alone sends these back, so
+	// leftover seconds stay where they are.
+	StartAt string        `json:"start_at"`
+	StopAt  string        `json:"stop_at"`
+	Hours   float64       `json:"hours"`
+	HM      string        `json:"hm"`
+	Notes   []MonthlyNote `json:"notes"`
 }
 
 // TimesheetCustomerRow is one customer with time in a month.
