@@ -5,8 +5,17 @@
         <div class="card-panel mb-3">
             <div class="flex flex-wrap gap-3 align-items-end">
                 <div class="flex flex-column gap-1">
-                    <label>Month</label>
-                    <InputText v-model="month" type="month" @change="load" />
+                    <label for="report-month">Month</label>
+                    <DatePicker
+                        v-model="monthDate"
+                        view="month"
+                        date-format="MM yy"
+                        input-id="report-month"
+                        show-icon
+                        icon-display="input"
+                        :manual-input="false"
+                        :input-style="{ minWidth: '12rem' }"
+                    />
                 </div>
                 <div class="flex flex-column gap-1">
                     <label>Customer</label>
@@ -304,6 +313,7 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import { useToast } from "primevue/usetoast";
+import DatePicker from "primevue/datepicker";
 import InputText from "primevue/inputtext";
 import Select from "primevue/select";
 import Textarea from "primevue/textarea";
@@ -320,6 +330,20 @@ const projects = ref([]);
 const customerId = ref(null);
 const projectId = ref(null);
 const month = ref(currentMonth());
+const monthDate = computed({
+    get() {
+        const match = String(month.value || "").match(/^(\d{4})-(\d{2})$/);
+        if (!match) return null;
+        return new Date(Number(match[1]), Number(match[2]) - 1, 1);
+    },
+    set(value) {
+        if (!(value instanceof Date) || Number.isNaN(value.getTime())) return;
+        const next = `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}`;
+        if (next === month.value) return;
+        month.value = next;
+        load();
+    },
+});
 const pdfLoadingId = ref(null);
 const invoiceLoadingId = ref(null);
 const moveLoadingKey = ref("");

@@ -236,13 +236,49 @@ func TestPG_MonthlyPageInTheBrowser(t *testing.T) {
 
 func (p *chromePage) setMonth(month string) {
 	p.t.Helper()
-	p.eval(fmt.Sprintf(`(() => {
-		const input = document.querySelector("input[type=month]");
+	p.eval(fmt.Sprintf(`(async () => {
+		const target = %q;
+		const [year, mon] = target.split("-").map(Number);
+		const names = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+		const input = document.getElementById("report-month");
 		if (!input) throw new Error("no month field");
-		const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
-		proto.set.call(input, %q);
-		input.dispatchEvent(new Event("input", { bubbles: true }));
-		input.dispatchEvent(new Event("change", { bubbles: true }));
+		const waitFor = async (fn, what) => {
+			const deadline = Date.now() + 3000;
+			while (Date.now() < deadline) {
+				const found = fn();
+				if (found) return found;
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+			throw new Error("timed out waiting for " + what);
+		};
+		const labelOf = (el) => (el.childNodes[0] && el.childNodes[0].textContent || el.textContent).trim();
+		input.click();
+		await waitFor(() => document.querySelector("[data-pc-section=month]"), "month list");
+		const yearButton = () => document.querySelector("button[aria-label='Choose Year']");
+		if (labelOf(yearButton()) !== String(year)) {
+			yearButton().click();
+			await waitFor(() => document.querySelector("[data-pc-section=year]"), "year list");
+			for (let step = 0; step < 20; step++) {
+				const cells = [...document.querySelectorAll("[data-pc-section=year]")];
+				const hit = cells.find((el) => labelOf(el) === String(year));
+				if (hit) {
+					hit.click();
+					break;
+				}
+				const nums = cells.map((el) => Number(labelOf(el))).filter((n) => !Number.isNaN(n));
+				const goNext = nums.length && Math.max(...nums) < year;
+				const label = goNext ? "Next Decade" : "Previous Decade";
+				const btn = [...document.querySelectorAll("button")].find((el) => el.getAttribute("aria-label") === label);
+				if (!btn) throw new Error("no decade button");
+				btn.click();
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				if (step === 19) throw new Error("year " + year + " not in the list");
+			}
+			await waitFor(() => document.querySelector("[data-pc-section=month]"), "month list after year");
+		}
+		const cell = [...document.querySelectorAll("[data-pc-section=month]")].find((el) => labelOf(el) === names[mon - 1]);
+		if (!cell) throw new Error("no month " + names[mon - 1]);
+		cell.click();
 		return input.value;
 	})()`, month))
 }

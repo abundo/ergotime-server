@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Added
 
+- The monthly report chooses its month from a year and month list.
 - The monthly report can correct a report in place. Start, stop, project, and comment are edited on the day row and saved on that same report. A comment can be changed while the month is invoiced. The time and the project stay as they are until the month is unmarked.
 
 ### Fixed
