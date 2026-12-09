@@ -85,6 +85,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -eu
+          notes="${RUNNER_TEMP}/release-notes.md"
+          ./scripts/changelog-notes.sh "${GITHUB_REF_NAME}" > "$notes"
           gh release create "${GITHUB_REF_NAME}" dist/ergotime-server-linux-amd64/ergotime-server \
             --title "${GITHUB_REF_NAME}" \
-            --notes "Linux x86_64 server binary with the admin UI embedded. See CHANGELOG.md."
+            --notes-file "$notes"
