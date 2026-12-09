@@ -305,7 +305,13 @@ func (h *ReportsHandler) Update(c echo.Context) error {
 		if samePushedWork(&before, updated.ProjectID, updated.Start, updated.Stop, updated.Comment, updated.Lines) {
 			return h.respondReport(c, &before, false)
 		}
-		return reportWriteError(c, errSyncConflict, "")
+		uuid := ""
+		if updated.ClientUUID != nil {
+			uuid = *updated.ClientUUID
+		}
+		if !laterMinuteOfSameReport(&before, updated.Start, updated.Stop, uuid) {
+			return reportWriteError(c, errSyncConflict, "")
+		}
 	}
 	seq, err := database.NextReportSeq(h.DB)
 	if err != nil {
@@ -620,7 +626,9 @@ func applyBatch(c echo.Context, tx *gorm.DB, selfID int64, req BatchPushRequest)
 				out.Updated = append(out.Updated, before)
 				continue
 			}
-			return out, errSyncConflict
+			if !laterMinuteOfSameReport(&before, updated.Start, updated.Stop, in.ClientUUID) {
+				return out, errSyncConflict
+			}
 		}
 		seq, err := database.NextReportSeq(tx)
 		if err != nil {

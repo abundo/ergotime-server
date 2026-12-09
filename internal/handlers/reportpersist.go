@@ -184,6 +184,24 @@ func samePushedWork(stored *models.Report, projectID int64, start time.Time, sto
 	return true
 }
 
+// laterMinuteOfSameReport is a desktop save of a report this server already
+// has, with the same start and a later stop. The installed client keeps the
+// sequence from the shorter copy, and saving again sends that old sequence.
+// Refusing it puts the conflict flag back and the longer interval never lands.
+// A different comment on the same clocks stays a conflict.
+func laterMinuteOfSameReport(stored *models.Report, start time.Time, stop *time.Time, clientUUID string) bool {
+	if stored == nil || stop == nil || !stored.Start.UTC().Equal(start.UTC()) {
+		return false
+	}
+	if stored.ClientUUID != nil && *stored.ClientUUID != "" && clientUUID != "" && *stored.ClientUUID != clientUUID {
+		return false
+	}
+	if stored.Stop != nil && !stop.UTC().After(stored.Stop.UTC()) {
+		return false
+	}
+	return true
+}
+
 func userLocation(tx *gorm.DB, userID int64) *time.Location {
 	loc := time.UTC
 	if userID == 0 || tx == nil {

@@ -140,6 +140,41 @@ func TestPG_StaleSeqRefusesADifferentBodyAndAcceptsTheSameOne(t *testing.T) {
 	}
 }
 
+func TestPG_StaleSeqAcceptsALaterStopOfTheSameReport(t *testing.T) {
+	fx, reports, _ := requirePG(t)
+	made := postCreate(t, reports, fx.user, false, createBody(fx.projA, "2026-06-02T08:00:00Z", "2026-06-02T08:10:00Z", "short", "same"))
+	longer := callAs(t, fx.user, false, http.MethodPost, "/api/reports/batch", BatchPushRequest{
+		Updates: []BatchUpdateItem{{
+			ID: made.ID, ProjectID: fx.projA, Seq: made.Seq, ClientUUID: "same",
+			Start: "2026-06-02T08:00:00Z", Stop: "2026-06-02T08:40:00Z",
+			Comment: "kept going",
+			Lines:   []models.ReportLine{{ProjectID: fx.projA, Comment: "kept going"}},
+		}},
+	}, "", "", reports.Batch)
+	mustStatus(t, longer, http.StatusOK)
+	stored := loadReport(t, made.ID)
+	if stored.Stop == nil || !stored.Stop.UTC().Equal(time.Date(2026, 6, 2, 8, 40, 0, 0, time.UTC)) {
+		t.Fatalf("stop %+v", stored.Stop)
+	}
+	if stored.Comment != "kept going" || stored.Seq == made.Seq {
+		t.Fatalf("stored comment %q seq %d", stored.Comment, stored.Seq)
+	}
+
+	shorter := callAs(t, fx.user, false, http.MethodPost, "/api/reports/batch", BatchPushRequest{
+		Updates: []BatchUpdateItem{{
+			ID: made.ID, ProjectID: fx.projA, Seq: made.Seq, ClientUUID: "same",
+			Start: "2026-06-02T08:00:00Z", Stop: "2026-06-02T08:20:00Z",
+			Comment: "kept going",
+			Lines:   []models.ReportLine{{ProjectID: fx.projA, Comment: "kept going"}},
+		}},
+	}, "", "", reports.Batch)
+	mustStatus(t, shorter, http.StatusConflict)
+	kept := loadReport(t, made.ID)
+	if kept.Stop == nil || !kept.Stop.UTC().Equal(*stored.Stop) || kept.Seq != stored.Seq {
+		t.Fatalf("shorter stale write changed the row: stop %+v seq %d", kept.Stop, kept.Seq)
+	}
+}
+
 func TestPG_UpdateDoesNotUndelete(t *testing.T) {
 	fx, reports, _ := requirePG(t)
 	made := postCreate(t, reports, fx.user, false, createBody(fx.projA, "2026-06-02T08:00:00Z", "2026-06-02T09:00:00Z", "gone", "del"))

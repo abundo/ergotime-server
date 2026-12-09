@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 ### Fixed
 
 - Saving a comment, and leaving the clocks unchanged, keeps the stored start and stop, including leftover seconds. Changing a clock still requires a whole minute and a length of at least one minute.
+- A desktop save that still names an older sequence is stored when it is the same report with a later stop. The same clocks with a different comment stay a conflict. The installed client kept the short copy's sequence, so saving the longer interval was refused and the conflict flag came back.
 
 ## [1.2.0] - 2026-12-06
 
